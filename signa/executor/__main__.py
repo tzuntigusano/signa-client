@@ -31,6 +31,7 @@ from telegram_ui import Telegram  # noqa: E402
 
 from signa.executor import keepalive  # noqa: E402
 from signa.executor.ibevents import IbEvents  # noqa: E402
+from signa.executor import rivals  # noqa: E402
 from signa.executor.under import Under  # noqa: E402
 
 _log = Log("executor")
@@ -143,7 +144,8 @@ class Executor:
             c = self.cfg[account]
             self.brokers[account] = Broker("127.0.0.1", int(c["port"]), int(c["client_id"]), live=account == "live")
             self.unders[account] = Under(account, self.brokers[account], log)
-            IbEvents(account, log, alert=self.alert).attach(self.brokers[account].ib)  # al log (diagnóstico)
+            IbEvents(account, log, alert=lambda text, acc=account: self.alert(text, acc)).attach(
+                self.brokers[account].ib)  # al log (diagnóstico)
         return self.brokers[account]
 
     async def rpc(self, method: str, a: dict):
@@ -286,12 +288,22 @@ class Executor:
                                              "positions": positions(b), "net_liq": st.get("net_liq")})
 
     # --- Telegram -----------------------------------------------------------------------------------
-    def alert(self, text: str):
-        """Un aviso de IBKR para el usuario (otra sesión con su usuario…): por el primero de sus bots de Telegram."""
-        log(text.splitlines()[0])
-        bot = next(iter(self.bots.values()), None)
+    def alert(self, text: str, account: str | None = None):
+        """Un aviso de IBKR para el usuario (otra sesión con su usuario…) por su bot de HACEDOR (o, sin él, el primero
+        de sus bots). (Ivan 25/11) Antes se mira qué más de IBKR hay abierto en este ordenador (rivals): así dice si
+        es TWS, un Gateway que sobra… o que tiene que ser el móvil, la web u otro ordenador."""
+        asyncio.ensure_future(self._alert(text, account))
+
+    async def _alert(self, text: str, account: str | None):
+        if account:
+            found = await asyncio.to_thread(rivals.check, account)
+            text = f"{text}\n\n{found}"
+        for line in text.splitlines():
+            if line.strip():
+                log(line)
+        bot = self.bots.get("hacedor") or next(iter(self.bots.values()), None)
         if bot is not None:
-            asyncio.ensure_future(bot.send(text))
+            await bot.send(text)
 
     async def telegram(self, method: str, a: dict):
         bot = self.bots.get(a.get("provider"))

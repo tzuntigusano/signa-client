@@ -1,10 +1,10 @@
 """Trades: las operaciones REALES de Signa (todas las cuentas y proveedores), también las que no compró y por qué."""
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QDate, QLocale, Qt, QTimer, Signal
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QHeaderView, QScrollArea, QSizePolicy, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QComboBox, QDateEdit, QFrame, QHBoxLayout, QHeaderView, QScrollArea, QSizePolicy,
+                               QVBoxLayout, QWidget)
 
 from .. import theme
 from ..widgets import Card, Segmented, button, chip_cell, hbox, kpi, label, provider_chip, table, tag, vbox, widget
@@ -134,15 +134,21 @@ class TradesScreen(Page):
         self.qtimer.start()
         self.period = "today"
         self.seg = Segmented([("today", "Today"), ("open", "Today · open"), ("week", "Last 7 days"),
-                               ("all", "All")], "today")
+                               ("all", "All"), ("range", "Dates")], "today")
         self.seg.changed.connect(self._set_period)
+        # (Ivan 30/11) «Dates»: de un día a otro, los dos incluidos (por defecto los últimos 7)
+        today = QDate.currentDate()
+        self.d_from, self.d_to = self._date_box(today.addDays(-6)), self._date_box(today)
+        self.range_box = hbox(label("From", "mu"), self.d_from, label("to", "mu"), self.d_to, spacing=6)
+        self.range_w = widget(self.range_box)
+        self.range_w.setVisible(False)
         self.provider = ""  # "" = todos; si no, el id del proveedor (o "mine")
         self.prov = QComboBox()
         self.prov.setMinimumWidth(170)
         self.prov.currentIndexChanged.connect(self._set_provider)
         self._fill_providers()
         self.msg = label("", "small", wrap=True)
-        self.bar = hbox(self.seg, self.prov, self.msg, None, spacing=12)
+        self.bar = hbox(self.seg, self.range_w, self.prov, self.msg, None, spacing=12)
         self.add(self.bar)
         self.host = Card()
         self.add(self.host)
@@ -187,12 +193,29 @@ class TradesScreen(Page):
         self.provider = self.prov.currentData() or ""
         self.refresh()
 
+    def _date_box(self, d: QDate) -> QDateEdit:
+        box = QDateEdit(d)
+        box.setCalendarPopup(True)
+        box.setLocale(QLocale(QLocale.English, QLocale.UnitedStates))  # la app va en inglés («Nov 27», no «nov.»)
+        box.setDisplayFormat("MMM d, yyyy")
+        box.setFixedWidth(140)
+        box.setMaximumDate(QDate.currentDate().addYears(1))
+        box.dateChanged.connect(lambda _d: self.refresh())
+        return box
+
+    def _range(self) -> tuple:
+        """(desde, hasta) como date, en orden aunque se elijan al revés."""
+        a, b = self.d_from.date().toPython(), self.d_to.date().toPython()
+        return (a, b) if a <= b else (b, a)
+
     def _set_period(self, key: str):
         self.period = key
+        self.range_w.setVisible(key == "range")
         self.refresh()
 
     def _visible(self) -> list[dict]:
         now = datetime.now().astimezone()
+        lo, hi = self._range()
         out = []
         for t in sorted(self.trades, key=lambda t: when(t.get("opened_at")) or now, reverse=True):
             d = when(t.get("opened_at"))
@@ -205,6 +228,8 @@ class TradesScreen(Page):
             if self.period == "open" and t["status"] not in ("open", "pending"):  # las vivas (y compras sin llenar)
                 continue
             if self.period == "week" and (now - d).days >= 7:
+                continue
+            if self.period == "range" and not lo <= d.date() <= hi:
                 continue
             out.append(t)
         return out

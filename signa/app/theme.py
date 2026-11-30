@@ -127,8 +127,12 @@ QPushButton#Nav:checked {{ background: {c['card']}; color: {c['tx']}; font-weigh
 QPushButton[seg="true"] {{ border: 0; border-radius: 4px; background: transparent; color: {c['mu']}; padding: 0 12px; min-height: 26px; }}
 QPushButton[seg="true"]:checked {{ background: {c['acbg']}; color: {c['ac']}; }}
 QFrame#Seg {{ border: 1px solid {c['line2']}; border-radius: 6px; background: {c['card']}; }}
-QLineEdit, QComboBox {{ background: {c['card']}; border: 1px solid {c['line2']}; border-radius: 6px; padding: 0 10px; min-height: 30px; selection-background-color: {c['acbg']}; selection-color: {c['tx']}; }}
-QLineEdit:focus, QComboBox:focus {{ border-color: {c['ac']}; }}
+QLineEdit, QComboBox, QDateEdit {{ background: {c['card']}; border: 1px solid {c['line2']}; border-radius: 6px; padding: 0 10px; min-height: 30px; selection-background-color: {c['acbg']}; selection-color: {c['tx']}; }}
+QLineEdit:focus, QComboBox:focus, QDateEdit:focus {{ border-color: {c['ac']}; }}
+QDateEdit::drop-down {{ border: 0; width: 26px; }}
+QDateEdit::down-arrow {{ image: url("{chevron(c['mu'])}"); width: 10px; height: 10px; }}
+QCalendarWidget QWidget {{ background: {c['card']}; color: {c['tx']}; selection-background-color: {c['acbg']}; selection-color: {c['ac']}; }}
+QCalendarWidget QToolButton {{ background: transparent; border: none; color: {c['tx']}; font-weight: 600; padding: 4px 8px; }}
 QLineEdit[mono="true"] {{ font-family: "{mono}"; }}
 QLineEdit[changed="true"] {{ border-color: {c['ac']}; background: {c['acbg']}; color: {c['ac']}; font-weight: 600; }}
 QLineEdit:disabled {{ color: {c['mu']}; background: {c['sub']}; }}
