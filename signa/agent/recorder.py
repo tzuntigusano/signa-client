@@ -12,6 +12,10 @@ from signa.core.logs import Log
 
 NY = ZoneInfo("America/New_York")
 SAMPLE = 5          # s entre muestras
+# (Ivan 01/12) el primer minuto de una call es el que decide la entrada de la sim: el contrato nuevo se pide EN CUANTO
+# llega (sin esperar a la vuelta siguiente), su primer precio se manda nada más llegar y se muestrea cada segundo
+# durante FAST_S. Antes el primer dato salía 5-10 s tarde (SPY 735P de Hacedor: 0.78 cuando compramos a 0.72)
+FAST, FAST_S, FIRST_TICK_S = 1, 60, 3
 HEARTBEAT = 60      # s: aunque no cambie, un punto por minuto (para saber que seguía igual)
 OPEN, CLOSE = dt.time(9, 30), dt.time(16, 15)
 
@@ -40,6 +44,8 @@ class Recorder:
         self.tickers: dict[tuple, object] = {}
         self.last_sent: dict[tuple, tuple] = {}
         self.ib = None
+        self.since: dict[tuple, float] = {}   # contrato -> cuándo se pidió (para muestrear rápido al principio)
+        self._wake: asyncio.Event | None = None
 
     # --- qué grabar (lo manda el servidor) -----------------------------------------------------
     def set_tracks(self, items: list[dict]):
@@ -53,7 +59,10 @@ class Recorder:
         key = (str(c[0]).upper(), float(c[1]), str(c[2]).upper(), str(c[3]))
         if key[3] < dt.datetime.now(NY).strftime("%Y%m%d"):
             return  # ya vencido
-        self.want.setdefault(key, int(it["signal_id"]))
+        if key not in self.want:
+            self.want[key] = int(it["signal_id"])
+            if self._wake is not None:
+                self._wake.set()  # a por él ya, no en la vuelta siguiente
 
     # --- IBKR ----------------------------------------------------------------------------------
     async def _connect(self):
@@ -70,11 +79,42 @@ class Recorder:
         opt = Option(sym, expiry, strike, right, "SMART", currency="USD", tradingClass="SPXW" if sym == "SPX" else "")
         q = await self.ib.qualifyContractsAsync(opt)
         if not q or not getattr(q[0], "conId", 0):
+            # (Ivan 01/12) sin fecha se entiende 0DTE, y no todas las acciones vencen cada día (GOOGL 290P de Hacedor
+            # el martes: el motor compró la del miércoles y aquí no se grababa nada): el siguiente vencimiento con ese
+            # strike, como hace el motor (broker.next_expiry)
+            nxt = await self._next_expiry(sym, strike, expiry)
+            if nxt:
+                opt = Option(sym, nxt, strike, right, "SMART", currency="USD",
+                             tradingClass="SPXW" if sym == "SPX" else "")
+                q = await self.ib.qualifyContractsAsync(opt)
+        if not q or not getattr(q[0], "conId", 0):
             log(f"unknown contract {sym} {strike:g}{right} {expiry}: not recorded")
             self.want.pop(key, None)
             return
-        self.tickers[key] = self.ib.reqMktData(q[0], "", False, False)
+        if q[0].lastTradeDateOrContractMonth[:8] != expiry:
+            log(f"{sym} {strike:g}{right}: no {expiry} expiry, recording {q[0].lastTradeDateOrContractMonth[:8]}")
+        self.tickers[key] = t = self.ib.reqMktData(q[0], "", False, False)
+        self.since[key] = asyncio.get_running_loop().time()
         log(f"recording {sym} {strike:g}{right} {expiry}")
+        for _ in range(int(FIRST_TICK_S / 0.1)):  # su primer precio en cuanto llegue
+            if clean(t.bid) is not None or clean(t.ask) is not None:
+                break
+            await asyncio.sleep(0.1)
+
+    async def _next_expiry(self, sym: str, strike: float, after: str) -> str | None:
+        """El primer vencimiento desde `after` (incluido) que tenga ese strike, o None."""
+        from ib_async import Index, Stock
+        try:
+            und = Index("SPX", "CBOE", "USD") if sym == "SPX" else Stock(sym, "SMART", "USD")
+            await self.ib.qualifyContractsAsync(und)
+            chains = await self.ib.reqSecDefOptParamsAsync(sym, "", und.secType, und.conId)
+            tclass = "SPXW" if sym == "SPX" else sym
+            exps = sorted({e for ch in chains if ch.tradingClass == tclass and strike in ch.strikes
+                           for e in ch.expirations})
+            return next((e for e in exps if e >= after), None)
+        except Exception as e:
+            log(f"next expiry {sym}: {type(e).__name__}: {e}")
+            return None
 
     def _drop_expired(self):
         today = dt.datetime.now(NY).strftime("%Y%m%d")
@@ -82,6 +122,7 @@ class Recorder:
         for key in [k for k in self.want if k[3] < today or (k[3] == today and after_close)]:
             self.want.pop(key, None)
             t = self.tickers.pop(key, None)
+            self.since.pop(key, None)
             if t is not None and self.ib is not None:
                 self.ib.cancelMktData(t.contract)
 
@@ -101,21 +142,34 @@ class Recorder:
         for signal_id, points in batch.items():
             await self.send({"type": "quotes", "signal_id": signal_id, "points": points})
 
+    def _fast(self) -> bool:
+        """¿Hay algún contrato recién pedido? Entonces se muestrea cada segundo."""
+        now = asyncio.get_running_loop().time()
+        return any(now - t < FAST_S for t in self.since.values())
+
     async def run(self):
+        self._wake = asyncio.Event()
         while True:
             if not market_open():
                 await asyncio.sleep(30)
                 continue
+            self._wake.clear()  # antes de mirar: lo que llegue mientras tanto despierta la espera de abajo
             try:
                 if self.ib is None or not self.ib.isConnected():
                     await self._connect()
                 self._drop_expired()
-                for key in [k for k in self.want if k not in self.tickers]:
+                new = [k for k in self.want if k not in self.tickers]
+                for key in new:
                     await self._subscribe(key)
+                    if key in self.tickers:
+                        await self._sample()  # su primer precio sale ya, sin esperar a los demás
                 await self._sample()
             except Exception as e:  # Gateway cerrado, reinicio diario…: se reintenta
                 log(f"{type(e).__name__}: {e}; retrying")
                 self.ib = None
                 await asyncio.sleep(15)
                 continue
-            await asyncio.sleep(SAMPLE)
+            try:
+                await asyncio.wait_for(self._wake.wait(), FAST if self._fast() else SAMPLE)
+            except asyncio.TimeoutError:
+                pass

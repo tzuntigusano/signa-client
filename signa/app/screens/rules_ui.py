@@ -28,6 +28,8 @@ TEXT = {
                {"pct": "%", "trail": "%"}),
     "time": ("Time check", "At minute {hold}: out if it is under +{floor}. Above it, the stop trails {trail} below "
              "the high, never under the floor.", {"hold": "", "floor": "%", "trail": "%"}),
+    "exit": ("His exit", "When he says he is out (“I'm out”, “stopped out”…), sell everything of his last call at "
+             "market. Unticked: you only get the message.", {}),
     "eod": ("End of day", "Everything out at {at} ET, expiring today or not. Unticked: only what expires today goes "
             "at 15:55.", {"at": ""}),
 }

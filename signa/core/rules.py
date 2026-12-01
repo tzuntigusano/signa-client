@@ -43,6 +43,11 @@ SCHEMA: dict[str, dict] = {
     "time": {"group": "auto_rules", "on": False,
              "fields": {"hold": (90, "int", 1, 390), "floor": (20.0, "pct", 0, 1000), "trail": (30.0, "pct", 1, 99)}},
     "eod": {"group": "auto_rules", "on": True, "fields": {"at": ("15:55", "time", "09:35", "15:55")}},
+    # (Ivan 01/12) «His exit»: cuando ÉL dice que sale («I'm out», «stopped out», «stop me out», «Out on this»), todo
+    # lo nuestro de su última entrada fuera a mercado. APAGADA por defecto: en el histórico de Hacedor (27/10-01/12, 59
+    # calls) sale en retrocesos que luego se recuperan y gana menos (+3.933 $ frente a +4.131 $). Quien la quiera, la
+    # enciende en Providers
+    "exit": {"group": "auto_rules", "on": False, "fields": {}},
 }
 PROVIDERS = {"hacedor", "test"}  # los que llevan estas reglas (el motor de Hacedor: time_engine.py)
 EOD_LAST = dt.time(15, 55)  # el cierre del motor del copiador: después no se puede (el 0DTE vence)
