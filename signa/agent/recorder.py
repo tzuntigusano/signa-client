@@ -36,6 +36,24 @@ def clean(v) -> float | None:
     return None if v is None or (isinstance(v, float) and math.isnan(v)) or v < 0 else round(float(v), 4)
 
 
+def greeks(t) -> dict:
+    """(Ivan 02/12) Lo que IBKR calcula de la opción en ese instante (modelGreeks): delta, volatilidad implícita y el
+    precio del subyacente. Para simular reglas según lo dentro del dinero que esté y sobre el subyacente. Solo lo que
+    haya: sin dato (o NaN) no se manda. La delta de una put es negativa: se guarda con su signo."""
+    g = getattr(t, "modelGreeks", None)
+    if g is None:
+        return {}
+    out = {}
+    for k, attr in (("und", "undPrice"), ("iv", "impliedVol")):
+        v = clean(getattr(g, attr, None))
+        if v is not None:
+            out[k] = v
+    d = getattr(g, "delta", None)
+    if d is not None and not (isinstance(d, float) and math.isnan(d)) and -1 <= d <= 1:
+        out["delta"] = round(float(d), 4)
+    return out
+
+
 class Recorder:
     def __init__(self, send, port: int = 4002, client_id: int = 91, host: str = "127.0.0.1"):
         self.send = send  # corrutina: manda un dict al servidor
@@ -138,7 +156,7 @@ class Recorder:
                 continue
             self.last_sent[key] = (now, bid, ask)
             batch.setdefault(self.want[key], []).append({"ts": now.isoformat(timespec="milliseconds"),
-                                                         "bid": bid, "ask": ask, "last": last})
+                                                         "bid": bid, "ask": ask, "last": last, **greeks(t)})
         for signal_id, points in batch.items():
             await self.send({"type": "quotes", "signal_id": signal_id, "points": points})
 

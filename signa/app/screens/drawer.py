@@ -319,7 +319,7 @@ class TradeDrawer(QWidget):
         (fuera tus órdenes; su SL, su TP si lo lleva, y sus reglas desde ahora)."""
         if not self.rule_sources:
             body = label("To manage this call with a provider's rules, follow that provider in Providers on the same "
-                         "account (Hacedor, PipoSavage, Imperio or Edwards).", "small", wrap=True)
+                         "account (Hacedor, PipoSavage, Imperio…).", "small", wrap=True)
             return self._card("Provider rules", body)
         pick = QComboBox()
         for pid, name in self.rule_sources:
