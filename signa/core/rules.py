@@ -40,6 +40,10 @@ SCHEMA: dict[str, dict] = {
     # resto sigue con el stop en break-even. Apagada por defecto (Hacedor: una sola venta parcial)
     "tp2": {"group": "auto_rules", "on": False,
             "fields": {"pct": (50.0, "pct", 1, 1000), "frac": ("1/2", "frac", None, None)}},
+    # (Ivan 02/12) «Trail the rest»: vendida la parte del TP parcial, el resto va −trail % bajo el máximo, sin bajar
+    # del break-even (en vez de break-even hasta doblar). APAGADA por defecto. Hacedor 27/10-01/12 con «Scale in» 1+1 y
+    # persecución 20 %: +4.420 $ frente a +4.170 $, mejora 12 calls y no empeora ninguna
+    "rest": {"group": "auto_rules", "on": False, "fields": {"trail": (30.0, "pct", 1, 99)}},
     "double": {"group": "auto_rules", "on": True,
                "fields": {"pct": (100.0, "pct", 1, 1000), "trail": (30.0, "pct", 1, 99)}},
     # «Exit by time» (salir a los 90 min si no gana +20 %): APAGADA por defecto desde el 23/11 (Ivan: «si Hacedor
