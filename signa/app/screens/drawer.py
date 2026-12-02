@@ -82,6 +82,7 @@ class TradeDrawer(QWidget):
         self.trade, self.name, self.quote, self.note_text = trade, provider_name, None, ""
         self.rule_sources = rule_sources or []
         self.waiting = self.busy = False
+        self.sell_form = {}  # (CryptoLynx 02/12) lo elegido en «Sell»: sobrevive a los repintados
         c = theme.current
         self.setStyleSheet("QWidget#DrawerShade { background: rgba(0, 0, 0, 0.35); }")
         self.panel.setStyleSheet(f"QFrame#Drawer {{ background: {c['bg']}; border-left: 1px solid {c['line2']}; }}"
@@ -349,9 +350,20 @@ class TradeDrawer(QWidget):
         return self._card("Provider rules", widget(body), go)
 
     def _sell_card(self, held: int) -> QFrame:
-        step = Stepper(1, max(1, held), max(1, held))
+        # (CryptoLynx 02/12) el panel se rehace entero cuando cambia la posición (stop, TP, una cotización que falla)
+        # y la cantidad volvía a «todo»: eligió 1 y vendió 3. Se guarda lo elegido y se repone al repintar
+        form = self.sell_form
+        step = Stepper(1, max(1, held), form.get("qty") or max(1, held))
         go = button("", "sell")
         kind, price = self._order_type("sell")
+        if form.get("kind") == "limit":
+            for b in kind.group.buttons():
+                b.setChecked(b.text() == "Limit")
+            price.setText(form.get("price", ""))
+            kind.changed.emit("limit")
+        step.changed.connect(lambda v: form.__setitem__("qty", v))
+        kind.changed.connect(lambda k: form.__setitem__("kind", k))
+        price.textChanged.connect(lambda t: form.__setitem__("price", t))
         hint = label("", "small", wrap=True)
         hint.hide()
         items = {}  # sin repetidos: con 1 solo «All»; con 2, «1» y «All»

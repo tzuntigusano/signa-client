@@ -27,7 +27,7 @@ TEXT = {
     "tp2": ("Second partial take profit", "After the first one, at +{pct} sell {frac} of what is left once. The "
             "rest keeps its stop at break-even.", {"pct": "%", "frac": ""}),
     "rest": ("Trail the rest", "After the partial take profit, the stop of the rest trails {trail} below the high, "
-             "never under break-even.", {"trail": "%"}),
+             "and {tight} once it is up +{at}, never under break-even.", {"trail": "%", "at": "%", "tight": "%"}),
     "double": ("Early double", "If it reaches +{pct} before the time check, the stop trails {trail} below the high.",
                {"pct": "%", "trail": "%"}),
     "time": ("Time check", "At minute {hold}: out if it is under +{floor}. Above it, the stop trails {trail} below "

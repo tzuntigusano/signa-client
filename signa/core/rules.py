@@ -43,7 +43,11 @@ SCHEMA: dict[str, dict] = {
     # (Ivan 02/12) «Trail the rest»: vendida la parte del TP parcial, el resto va −trail % bajo el máximo, sin bajar
     # del break-even (en vez de break-even hasta doblar). APAGADA por defecto. Hacedor 27/10-01/12 con «Scale in» 1+1 y
     # persecución 20 %: +4.420 $ frente a +4.170 $, mejora 12 calls y no empeora ninguna
-    "rest": {"group": "auto_rules", "on": False, "fields": {"trail": (30.0, "pct", 1, 99)}},
+    # (Ivan 02/12) y desde +at % sobre la media el trailing se aprieta a −tight %: tras triplicar, la bajada de Hacedor
+    # es fuerte y rápida. 54 calls 27/10-02/12: +4.788 $ frente a +4.471 $, mejora 6 de las 10 que más suben (735P
+    # +493 → +541, 736P +472 → +528) y no empeora ninguna; −20 % ya es demasiado (la 760P de +1.447 a +289)
+    "rest": {"group": "auto_rules", "on": False,
+             "fields": {"trail": (30.0, "pct", 1, 99), "at": (200.0, "pct", 1, 10000), "tight": (25.0, "pct", 1, 99)}},
     "double": {"group": "auto_rules", "on": True,
                "fields": {"pct": (100.0, "pct", 1, 1000), "trail": (30.0, "pct", 1, 99)}},
     # «Exit by time» (salir a los 90 min si no gana +20 %): APAGADA por defecto desde el 23/11 (Ivan: «si Hacedor
