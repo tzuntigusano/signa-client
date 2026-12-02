@@ -28,6 +28,10 @@ SCHEMA: dict[str, dict] = {
                  "fields": {"below": (50.0, "pct", 1, 99), "above": (80.0, "pct", 1, 500)}},
     # «1 contrato si duda»: apagado desde el 03/11 (siempre sus contratos); quien quiera, lo enciende
     "doubt": {"group": "auto_buy", "on": False, "fields": {"n": (1, "int", 1, 50)}},
+    # (Ivan 02/12) «Scale in»: `first` contratos al instante y el resto a los `wait` min si la operación sigue abierta
+    # (sin vender nada); desde ahí, las reglas sobre la media. APAGADA por defecto. Hacedor 27/10-01/12 con persecución
+    # 20 %: +4.745 $ frente a +4.131 $ y la peor racha −500 frente a −922 (server/signahub/time_engine.py)
+    "scale": {"group": "auto_buy", "on": False, "fields": {"first": (1, "int", 1, 50), "wait": (2, "int", 1, 30)}},
     "warn": {"group": "auto_protect", "on": True,
              "fields": {"ref": (100.0, "pct", 1, 1000), "sl": (30.0, "pct", 1, 99)}},
     "tp1": {"group": "auto_rules", "on": True,

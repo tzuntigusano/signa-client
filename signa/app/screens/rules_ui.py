@@ -18,6 +18,8 @@ TEXT = {
                  "probably another expiry or strike.", {"below": "%", "above": "%"}),
     "doubt": ("Doubtful wording", "If he enters with doubts (“lotto”, “size light”…), buy only {n} contract(s).",
               {"n": ""}),
+    "scale": ("Scale in", "Buy {first} contract(s) at once and the rest {wait} min later if the trade is still open. "
+              "From then on the rules use the average price.", {"first": "", "wait": "min"}),
     "warn": ("His warning, while winning", "Before +{ref}, raise the stop to entry −{sl}. Losing, his warning is "
              "ignored and the stop decides.", {"ref": "%", "sl": "%"}),
     "tp1": ("Partial take profit", "At +{pct} sell {frac} of the contracts once. The rest gets its stop at "
