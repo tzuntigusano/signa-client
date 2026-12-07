@@ -54,7 +54,10 @@ SCHEMA: dict[str, dict] = {
     # sale a los 90 min, quita esa regla»). Quien la quiera, la enciende en Providers
     "time": {"group": "auto_rules", "on": False,
              "fields": {"hold": (90, "int", 1, 390), "floor": (20.0, "pct", 0, 1000), "trail": (30.0, "pct", 1, 99)}},
-    "eod": {"group": "auto_rules", "on": True, "fields": {"at": ("15:55", "time", "09:35", "15:55")}},
+    # «End of day» (todo fuera a una hora, venza hoy o no): APAGADA para todos desde el 07/12 (Ivan: «quitar para todos
+    # la regla de que cierre automáticamente a cierta hora»). Apagada, a las 15:55 solo sale lo que VENCE HOY (si no,
+    # IBKR lo ejerce). Quien la quiera, la enciende en Providers
+    "eod": {"group": "auto_rules", "on": False, "fields": {"at": ("15:55", "time", "09:35", "15:55")}},
     # (Ivan 01/12) «His exit»: cuando ÉL dice que sale («I'm out», «stopped out», «stop me out», «Out on this»), todo
     # lo nuestro de su última entrada fuera a mercado. APAGADA por defecto: en el histórico de Hacedor (27/10-01/12, 59
     # calls) sale en retrocesos que luego se recuperan y gana menos (+3.933 $ frente a +4.131 $). Quien la quiera, la
