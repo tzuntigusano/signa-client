@@ -109,12 +109,51 @@ def start_services(new_key: bool = False) -> list[str]:
             done.append(what)
     for account in gateway.ACCOUNTS:
         try:
-            if gateway.credentials(account) and not gateway.status(account)["running"]:
-                start_gateway(account)
-                done.append(f"{account} Gateway")
+            if gateway.credentials(account):
+                done += ensure_gateway(account)
         except Exception as e:  # un Gateway que no arranca no impide lo demás
             done.append(f"{account} Gateway failed: {e}")
     return done
+
+
+def ensure_gateway(account: str) -> list[str]:
+    """Al abrir Signa: que el Gateway de esa cuenta esté abierto Y CONTESTE. (Paula 07/12: se colgó con el proceso
+    vivo; Signa lo veía «en marcha», no abría otro y ella tuvo que abrirlo a mano.)
+      - el de Signa (su supervisor vivo): nada, el supervisor lo vigila y lo reinicia si se cuelga;
+      - otro que contesta (un IBC suelto o uno abierto a mano): se deja, un segundo Gateway lo echaría;
+      - otro que NO contesta: se cierra y se abre el de Signa;
+      - ninguno: se abre el de Signa."""
+    st = gateway.status(account)
+    if st["managed"] == "signa":
+        return []
+    done = []
+    if st["running"] or st["api"]:
+        if gateway.api_alive(account):
+            return []
+        if st["running"]:  # Gateway con IBC sin su supervisor (Signa cerrado de golpe…)
+            gateway.stop(account)
+            done.append(f"stuck {account} Gateway closed")
+        if gateway.port_open(gateway.ACCOUNTS[account]["api"]):  # el puerto lo tiene uno abierto a mano
+            for p in foreign_gateways():
+                gateway.kill_tree(p)
+            done.append(f"stuck {account} IB Gateway opened outside Signa closed")
+    start_gateway(account)
+    return done + [f"{account} Gateway"]
+
+
+def foreign_gateways() -> list:
+    """Procesos de un IB Gateway abierto a mano (sin el IBC de Signa), en Windows o Mac."""
+    import psutil
+
+    from ..executor.rivals import classify
+    out = []
+    for p in psutil.process_iter(["name", "cmdline"]):
+        try:
+            if classify(p.info["name"] or "", p.info["cmdline"] or []) == "IB Gateway":
+                out.append(p)
+        except (psutil.Error, KeyError):
+            continue
+    return out
 
 
 def start_gateway(account: str):

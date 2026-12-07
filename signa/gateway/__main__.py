@@ -10,11 +10,41 @@ import time
 from signa.core import runtime
 from signa.core.logs import Log, single_instance
 
-from . import ACCOUNTS, GatewayError, command_line, credentials, install, kill_orphans, new_session, next_step, \
-    port_open, restart_option, revive, revive_wait, settings_dir, stop_flag, write_config
+from signa.core.market import market_open
+
+from . import ACCOUNTS, HEALTH_EVERY, GatewayError, Health, api_alive, command_line, credentials, install, \
+    kill_orphans, kill_tree, new_session, next_step, port_open, restart_option, revive, revive_wait, settings_dir, \
+    stop_flag, write_config
 
 MAX_RELOGINS = 10  # reintentos seguidos con login (2FA sin aprobar…): no avisar al móvil eternamente
 LOGIN_WAIT = 180  # s: lo más que se dejan las credenciales en el config.ini esperando a que entre
+
+
+def watch(proc, account: str, say, every: float = HEALTH_EVERY, alive=api_alive, market=market_open,
+          health: Health | None = None) -> tuple[int, bool]:
+    """Espera a que la JVM termine (como proc.wait()) pero, con el mercado abierto y la API ya levantada, comprueba
+    cada `every` s que el Gateway CONTESTA. Colgado (Health): lo mata y devuelve (código, True) para relanzarlo.
+    (Paula 07/12: colgado con el proceso vivo, el supervisor esperaba para siempre y Signa no lo reabría.)"""
+    health = health or Health()
+    up = False
+    while True:
+        try:
+            return proc.wait(timeout=every), False
+        except subprocess.TimeoutExpired:
+            pass
+        up = up or port_open(ACCOUNTS[account]["api"])  # con 2FA pendiente aún no hay API: no se juzga
+        if not up or not market():
+            health.feed(True, market=False)
+            continue
+        if health.feed(alive(account)):
+            say(f"IB Gateway isn't answering (API port {ACCOUNTS[account]['api']}) for {health.strikes} checks in a "
+                "row: closing it and starting it again")
+            kill_tree(proc)
+            try:
+                code = proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                code = -1
+            return code, True
 
 
 def main(account: str) -> int:
@@ -65,15 +95,16 @@ def main(account: str) -> int:
                 time.sleep(1)
         finally:
             write_config(account)  # dentro (o ya fuera): sin credenciales en el disco
-        code = proc.wait()
-        step = next_step(code, settings, session)
+        code, hung = watch(proc, account, say)
+        step = None if hung else next_step(code, settings, session)
         wait = 2
-        if step is None and revive(account):
+        if step is None and (hung or revive(account)):
             step = "restart"
             now = time.monotonic()
             closes = [t for t in closes if now - t <= 600] + [now]
             wait = revive_wait(closes, now)
-            say(f"Gateway closed by itself during market hours (code {code}) -> starting it again in {wait} s")
+            say(("Gateway was stuck" if hung else f"Gateway closed by itself during market hours (code {code})")
+                + f" -> starting it again in {wait} s")
         else:
             say(f"Gateway exited (code {code}) -> {step or 'stop'}")
         if step is None:

@@ -345,6 +345,70 @@ def revive_wait(closes: list[float], now: float) -> float:
     return (2, 15, 60, 300)[min(len(recent), 4) - 1] if recent else 2
 
 
+# --- ¿el Gateway CONTESTA? (Paula 07/12: colgado con el proceso vivo; nada lo reiniciaba) ----------------------
+HEALTH_CLIENT = 87   # clientId propio de la comprobación (ejecutor 95/96, grabadora 91): no echa a nadie
+HEALTH_EVERY = 45    # s entre comprobaciones del supervisor
+HEALTH_STRIKES = 4   # fallos seguidos (~3 min) antes de darlo por colgado: un tropiezo suelto no reinicia nada
+
+
+def api_alive(account: str, timeout: float = 15) -> bool:
+    """¿El Gateway de esa cuenta contesta DE VERDAD por la API? Puerto abierto no basta: colgado, el de Paula
+    aceptaba la conexión y no respondía nada. Conecta (solo lectura, sin pedir posiciones ni órdenes), pregunta la
+    hora del servidor de IBKR (la contesta al momento) y se va."""
+    port = ACCOUNTS[account]["api"]
+    if not port_open(port):
+        return False
+    import asyncio
+
+    from ib_async import IB
+    from ib_async.ib import StartupFetch
+
+    async def probe() -> bool:
+        ib = IB()
+        try:
+            await ib.connectAsync("127.0.0.1", port, clientId=HEALTH_CLIENT, readonly=True, timeout=timeout,
+                                  fetchFields=StartupFetch(0))
+            await asyncio.wait_for(ib.reqCurrentTimeAsync(), 10)
+            return True
+        except Exception:
+            return False
+        finally:
+            ib.disconnect()
+    try:
+        return asyncio.run(probe())
+    except Exception:
+        return False
+
+
+class Health:
+    """Cuenta los fallos seguidos de api_alive() y dice cuándo el Gateway está COLGADO. Solo con el mercado abierto:
+    de madrugada IBKR reinicia sus servidores y la hora no llega, sin que el Gateway esté mal."""
+
+    def __init__(self, strikes: int = HEALTH_STRIKES):
+        self.strikes, self.misses = strikes, 0
+
+    def feed(self, ok: bool, market: bool = True) -> bool:
+        """True = colgado: hay que cerrarlo y volver a lanzarlo."""
+        self.misses = 0 if ok or not market else self.misses + 1
+        if self.misses >= self.strikes:
+            self.misses = 0
+            return True
+        return False
+
+
+def kill_tree(proc) -> None:
+    """Mata un proceso (psutil o Popen) y sus hijos, en Windows y en Mac."""
+    import psutil
+    try:
+        p = proc if isinstance(proc, psutil.Process) else psutil.Process(proc.pid)
+        for c in p.children(recursive=True):
+            c.kill()
+        p.kill()
+        psutil.wait_procs([p], timeout=10)
+    except psutil.Error:
+        pass
+
+
 def supervisor_running(account: str) -> bool:
     from ..core.logs import is_running
     return is_running(ACCOUNTS[account]["lock"])
