@@ -707,6 +707,9 @@ class MainWindow(QMainWindow):
             box.setText(box.text() + " · shared")
             stop = (f"Stop loss −{o['sl_pct']:g}%" if o.get("sl_pct") else "Stop loss −60%") + (
                 " and Hacedor's rules. Your followers get this buy and copy your sales and stop loss.")
+        elif o.get("unshared"):  # «Buy NOT sharing» (07/12)
+            box.setText(box.text() + " · NOT shared")
+            stop += " Only for you: your followers don't get it."
         box.setInformativeText(cost + stop + ("\n\nLIVE account: a real order with real money." if live
                                               else "\n\nPaper account."))
         yes = box.addButton("Buy", QMessageBox.AcceptRole)
@@ -719,7 +722,7 @@ class MainWindow(QMainWindow):
             scr.set_result(False, "Not connected to the Signa server.")
             return
         scr.sending()
-        self.client.request("own_buy", **{k: v for k, v in o.items() if k not in ("name", "ask")})
+        self.client.request("own_buy", **{k: v for k, v in o.items() if k not in ("name", "ask", "unshared")})
 
     def _after_action(self, ref: str):
         """Tras operar: su cronología y la lista se ponen al día (el servidor ya lo apuntó en el diario)."""

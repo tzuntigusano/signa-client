@@ -116,6 +116,8 @@ QPushButton[kind="opt"]:checked {{ background: {c['acbg']}; border-color: {c['ac
 QPushButton[kind="sell"] {{ background: {c['bad']}; border-color: {c['bad']}; color: {c['on']}; font-weight: 600; min-height: 38px; }}
 QPushButton[kind="sell"]:disabled, QPushButton[kind="buy"]:disabled {{ background: {c['sub']}; border-color: {c['line']}; color: {c['mu']}; }}
 QPushButton[kind="buy"] {{ background: {c['good']}; border-color: {c['good']}; color: {c['on']}; font-weight: 600; min-height: 38px; }}
+QPushButton[kind="notshare"] {{ background: {c['acbg']}; border-color: {c['ac']}; color: {c['ac']}; font-weight: 600; }}
+QPushButton[kind="notshare"]:disabled {{ background: {c['sub']}; border-color: {c['line']}; color: {c['mu']}; }}
 QPushButton[kind="quiet"] {{ background: transparent; border: 0; padding: 0 2px; min-height: 0; color: {c['mu']}; font-size: 9pt; }}
 QPushButton[kind="quiet"]:hover {{ color: {c['bad']}; }}
 QPushButton[kind="step"] {{ background: {c['sub']}; border: 1px solid {c['line']}; padding: 0; min-width: 32px; max-width: 32px; min-height: 32px; font-size: 12pt; }}

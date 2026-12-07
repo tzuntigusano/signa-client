@@ -128,20 +128,27 @@ class MyCallsScreen(Page):
         self.prices.add(hbox(self._price("Bid", self.bid_lb), self._price("Ask", self.ask_lb),
                              self._price("Cost ≈", self.cost_lb), None, self.live_lb, spacing=28))
         self.go = button("Buy at market", "buy")
-        self.go.clicked.connect(self._buy)
+        # (Ivan 07/12) quien comparte: el botón grande COMPARTE (es el que se pulsa sin pensar); el que no comparte
+        # es el azul pequeño «Buy NOT sharing»
+        self.go.clicked.connect(lambda: self._buy(share=bool(self.share_as)))
         self.keep = button("Save trade")
         self.keep.setMinimumHeight(38)
         self.keep.setToolTip("Keep this call in the list below to buy it later with one click")
         self.keep.clicked.connect(self._save)
         # «Buy sharing» (Ivan 23/11, solo quien comparte): la misma compra, publicada a quien la sigue, que copia sus
-        # ventas y su SL; a esta operación se le aplican las reglas de Hacedor (servidor: sharing.py)
-        self.share = button("Buy sharing", "buy")
-        self.share.setToolTip("Buy it and share it: your followers get this buy and then copy what you do on it "
-                              "(sales, stop loss). Hacedor's rules run on it.")
-        self.share.clicked.connect(lambda: self._buy(share=True))
+        # ventas y su SL; a esta operación se le aplican las reglas de Hacedor (servidor: sharing.py). Desde el 07/12
+        # compartir lo hace el botón grande y este es el de comprar SIN compartir, del tamaño de «Save trade»
+        self.share = button("Buy NOT sharing", "notshare")
+        self.share.setMinimumHeight(38)
+        self.share.setToolTip("Buy it only for you: your followers don't get it")
+        self.share.clicked.connect(lambda: self._buy(share=False))
         self.share.setVisible(False)
         self.note = label("", "small", wrap=True)
-        self.prices.add(hbox(self.go, self.share, self.keep, spacing=10))
+        row = hbox(self.go, self.share, self.keep, spacing=10)
+        row.setStretchFactor(self.go, 2)  # el que comparte, el grande: media fila
+        row.setStretchFactor(self.share, 1)
+        row.setStretchFactor(self.keep, 1)
+        self.prices.add(row)
         self.prices.add(self.note)
         self.add(self.prices)
 
@@ -271,8 +278,8 @@ class MyCallsScreen(Page):
         else:
             self.go.setText(f"Buy {n} {self.name(o)} at market" + (" · LIVE" if o["account"] == "live" else ""))
         self.go.setEnabled(o is not None and not self.busy and sl != "bad")
-        self.share.setText("Sending…" if self.busy else "Buy sharing" + (" · LIVE" if o and o["account"] == "live"
-                                                                          else ""))
+        self.share.setText("Sending…" if self.busy else "Buy NOT sharing" + (" · LIVE" if o and o["account"] == "live"
+                                                                              else ""))
         self.share.setEnabled(o is not None and not self.busy and sl != "bad")
         self.keep.setEnabled(o is not None and sl != "bad")
         for b in self.saved_btns:
@@ -285,6 +292,8 @@ class MyCallsScreen(Page):
         """El servidor dice si esta cuenta comparte (y con qué proveedor): enseña o esconde «Buy sharing»."""
         self.share_as = provider
         self.share.setVisible(bool(provider))
+        self.go.setToolTip("Buy it and share it: your followers get this buy and then copy what you do on it (sales, "
+                           "stop loss). Hacedor's rules run on it." if provider else "")
         self._paint()
 
     def _buy(self, share: bool = False):
@@ -293,6 +302,8 @@ class MyCallsScreen(Page):
             return
         if share and self.share_as:
             o["share"] = True
+        elif self.share_as:
+            o["unshared"] = True  # quien comparte y elige NO compartir: la confirmación lo dice
         o["name"] = self.name(o)
         o["ask"] = (self.quote or {}).get("ask") if self.quoted_for == self.key(o) else None
         self.from_saved = False
