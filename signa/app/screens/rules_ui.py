@@ -118,6 +118,14 @@ class RulesEditor:
     def data(self) -> dict:
         return self.prov["rules_ui"]
 
+    @property
+    def pid(self) -> str:
+        return self.prov.get("id", "")
+
+    def base(self, rid: str) -> dict:
+        """Los valores por defecto de esa regla para ESTE proveedor (lo de Signa con lo suyo encima)."""
+        return rules.defaults(self.pid)[rid]
+
     # --- piezas ------------------------------------------------------------------------------------------------
     def group(self, group_id: str, parent_on: bool) -> QWidget:
         """Las reglas de un interruptor, metidas hacia dentro bajo él."""
@@ -126,7 +134,7 @@ class RulesEditor:
         lay = vbox(spacing=2, margins=(14, 0, 0, 0))
         if not parent_on:
             lay.addWidget(label(OFF_NOTE[group_id], "offnote", wrap=True))
-        for rid, r in rules.SCHEMA.items():
+        for rid, r in rules.schema_for(self.pid).items():
             if r["group"] == group_id:
                 lay.addWidget(self._rule(rid))
         box.setLayout(lay)
@@ -217,7 +225,7 @@ class RulesEditor:
         self.on_change()
 
     def _reset(self, rid: str):
-        for key, (default, *_rest) in rules.SCHEMA[rid]["fields"].items():
+        for key, default in ((k, self.base(rid)[k]) for k in rules.SCHEMA[rid]["fields"]):
             self.data[rid][key] = default
             for f in self.fields.get((rid, key), []):
                 f.setText(_fmt(default))
@@ -228,7 +236,7 @@ class RulesEditor:
         """Lo tuyo en azul, «Signa: …» y ↺ Reset si cambiaste algo; desmarcada, sus casillas apagadas."""
         on = bool(self.data[rid]["on"])
         changed = []
-        for key, (default, *_rest) in rules.SCHEMA[rid]["fields"].items():
+        for key, default in ((k, self.base(rid)[k]) for k in rules.SCHEMA[rid]["fields"]):
             mine = self._differs(rid, key, self.data[rid][key], default)
             changed.append(mine)
             for f in self.fields.get((rid, key), []):
@@ -236,8 +244,8 @@ class RulesEditor:
                 f.setProperty("changed", "true" if mine else "false")
                 f.style().unpolish(f)
                 f.style().polish(f)
-        defaults = " · ".join(_fmt(f[0]) + (" %" if f[1] == "pct" else "")
-                              for f in rules.SCHEMA[rid]["fields"].values())
+        defaults = " · ".join(_fmt(self.base(rid)[k]) + (" %" if f[1] == "pct" else "")
+                              for k, f in rules.SCHEMA[rid]["fields"].items())
         for w in self.resets.get(rid, []):
             w.setVisible(any(changed))
             if isinstance(w, QLabel):
@@ -246,20 +254,19 @@ class RulesEditor:
             for lb in t.findChildren(QLabel):
                 lb.setEnabled(on)
 
-    @staticmethod
-    def _differs(rid: str, key: str, value, default) -> bool:
+    def _differs(self, rid: str, key: str, value, default) -> bool:
         try:
-            return rules.normalize({rid: {key: value}}) != {}
+            return rules.normalize({rid: {key: value}}, self.pid) != {}
         except rules.RuleError:
             return str(value) != _fmt(default)
 
     # --- lo que se guarda ----------------------------------------------------------------------------------------
     def stored(self) -> dict:
         """Lo que se manda al servidor (solo lo distinto de Signa). RuleError si hay algo mal escrito."""
-        return rules.normalize(self.data)
+        return rules.normalize(self.data, self.pid)
 
 
 def ui_rules(p: dict) -> dict:
     """Las reglas completas para la pantalla: las de Signa con las tuyas encima (y tu «Max chase» de antes)."""
     d = (p.get("defaults") or {}).get("chase")
-    return rules.effective(p.get("rules") or {}, p.get("chase_pct"), d)
+    return rules.effective(p.get("rules") or {}, p.get("chase_pct"), d, provider=p.get("id"))

@@ -64,7 +64,23 @@ SCHEMA: dict[str, dict] = {
     # enciende en Providers
     "exit": {"group": "auto_rules", "on": False, "fields": {}},
 }
-PROVIDERS = {"hacedor", "test"}  # los que llevan estas reglas (el motor de Hacedor: time_engine.py)
+# LO PROPIO DE CADA PROVEEDOR sobre las de Signa (antes runners.RULE_DEFAULTS del servidor; aquí desde el 09/12 para que
+# la app enseñe SUS valores y guarde solo lo distinto de ELLOS). Todos usan el motor de Hacedor (time_engine.py)
+PROVIDER_DEFAULTS: dict[str, dict] = {
+    # PipoSavage (Ivan 20/11): 2 de 3 a +200 % y el resto a break-even, SIN SL (PipoRunner: no_sl), nada más
+    "piposavage": {"tp1": {"pct": 200.0, "frac": "2/3"}, "tp2": {"on": False}, "double": {"on": False},
+                   "time": {"on": False}, "eod": {"on": False}, "warn": {"on": False}},
+}
+# Wolves y los otros admins (Ivan 25/11 y 01/12): 3 contratos, 2 a +25 % y el último a break-even con el trailing si
+# dobla; SU salida cierra todo («His exit» marcada); sin su aviso ni 2º parcial (trade-copier/reviews/wolves/sim_3c.py)
+for _w in ("banks", "christian", "norisk", "paul", "ep"):
+    PROVIDER_DEFAULTS[_w] = {"tp1": {"pct": 25.0, "frac": "2/3"}, "tp2": {"on": False}, "warn": {"on": False},
+                             "time": {"on": False}, "eod": {"on": False}, "exit": {"on": True}}
+# reglas que su motor no puede aplicar: ni se enseñan ni se guardan (valen las de arriba). «Doubtful wording» y «His
+# warning» salen de frases de Hacedor; la salida de Pipo va por su «manage»
+HIDDEN: dict[str, set] = {"piposavage": {"doubt", "warn", "exit"},
+                          **{w: {"doubt", "warn"} for w in ("banks", "christian", "norisk", "paul", "ep")}}
+PROVIDERS = {"hacedor", "test"} | set(PROVIDER_DEFAULTS)  # los que llevan estas reglas editables
 EOD_LAST = dt.time(15, 55)  # el cierre del motor del copiador: después no se puede (el 0DTE vence)
 
 
@@ -76,8 +92,18 @@ def has_rules(provider_id: str) -> bool:
     return provider_id in PROVIDERS
 
 
-def defaults() -> dict:
-    return {rid: {"on": r["on"], **{k: f[0] for k, f in r["fields"].items()}} for rid, r in SCHEMA.items()}
+def defaults(provider: str | None = None) -> dict:
+    """Las de Signa con lo propio de ese proveedor encima."""
+    out = {rid: {"on": r["on"], **{k: f[0] for k, f in r["fields"].items()}} for rid, r in SCHEMA.items()}
+    for rid, vals in PROVIDER_DEFAULTS.get(provider or "", {}).items():
+        out[rid].update(vals)
+    return out
+
+
+def schema_for(provider: str | None = None) -> dict:
+    """Las reglas que se enseñan para ese proveedor (sin las que su motor no aplica)."""
+    hidden = HIDDEN.get(provider or "", set())
+    return {rid: r for rid, r in SCHEMA.items() if rid not in hidden}
 
 
 def parse_frac(v) -> Fraction:
@@ -118,16 +144,19 @@ def _value(rid: str, key: str, v):
     return num
 
 
-def normalize(raw: dict | None) -> dict:
-    """Lo que manda la app -> lo que se guarda: validado y SOLO lo distinto de Signa (vacío = todo como Signa)."""
+def normalize(raw: dict | None, provider: str | None = None) -> dict:
+    """Lo que manda la app -> lo que se guarda: validado y SOLO lo distinto de lo de ese proveedor (vacío = todo como
+    Signa). Las reglas ocultas para él no se guardan."""
     if raw is None:
         return {}
     if not isinstance(raw, dict):
         raise RuleError("rules must be an object")
-    base, out = defaults(), {}
+    base, out, hidden = defaults(provider), {}, HIDDEN.get(provider or "", set())
     for rid, vals in raw.items():
         if rid not in SCHEMA:
             raise RuleError(f"Unknown rule: {rid}")
+        if rid in hidden:
+            continue
         if not isinstance(vals, dict):
             raise RuleError(f"{rid} must be an object")
         diff = {}
@@ -146,18 +175,20 @@ def normalize(raw: dict | None) -> dict:
     return out
 
 
-def effective(saved: dict | None, chase_pct: float | None = None, chase_default: float | None = None) -> dict:
+def effective(saved: dict | None, chase_pct: float | None = None, chase_default: float | None = None,
+              provider: str | None = None) -> dict:
     """Las reglas completas que usa el motor: las de Signa con las del usuario encima. chase_pct = el «Max chase» de
     antes (un solo número): vale para las dos franjas mientras no las haya cambiado una a una. chase_default = el que
-    haya puesto el admin para todo el proveedor (engine_config)."""
-    out = defaults()
+    haya puesto el admin para todo el proveedor (engine_config). provider = lo propio de ese proveedor como base; sus
+    reglas ocultas se quedan como esa base."""
+    out, hidden = defaults(provider), HIDDEN.get(provider or "", set())
     if chase_default is not None:
         out["chase"]["lo"] = out["chase"]["hi"] = float(chase_default)
     saved = saved or {}
     if chase_pct is not None and not {"lo", "hi"} & set(saved.get("chase", {})):
         out["chase"]["lo"] = out["chase"]["hi"] = float(chase_pct)
     for rid, vals in saved.items():
-        if rid in out:
+        if rid in out and rid not in hidden:
             out[rid].update({k: v for k, v in vals.items() if k == "on" or k in SCHEMA[rid]["fields"]})
     return out
 

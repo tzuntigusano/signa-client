@@ -47,7 +47,7 @@ def rules_snapshot(p: dict):
     """Sus reglas como se guardan (solo lo distinto de Signa). Lo mal escrito, tal cual: cuenta como cambio y al
     guardar sale el error."""
     try:
-        return rules.normalize(p.get("rules_ui") or ui_rules(p))
+        return rules.normalize(p.get("rules_ui") or ui_rules(p), p.get("id"))
     except rules.RuleError:
         return {"invalid": repr(p.get("rules_ui"))}
 
@@ -223,7 +223,7 @@ class ProvidersScreen(Page):
             t = Toggle(self.prov[key], title)
             t.toggled.connect(lambda on, k=key: self._set(k, on))
             card.add_row(title, desc, t)
-            if self.editor and any(r["group"] == key for r in rules.SCHEMA.values()):
+            if self.editor and any(r["group"] == key for r in rules.schema_for(self.prov.get("id")).values()):
                 card.add(self.editor.group(key, bool(self.prov[key])))  # sus reglas, debajo y hacia dentro
         return card
 
@@ -344,7 +344,7 @@ class ProvidersScreen(Page):
     def _set(self, key: str, on: bool):
         self.prov[key] = on
         self.msg_timer.stop()
-        if self.editor and any(r["group"] == key for r in rules.SCHEMA.values()):
+        if self.editor and any(r["group"] == key for r in rules.schema_for(self.prov.get("id")).values()):
             self._render()  # su aviso de «Off: …» encima de sus reglas
             return
         self._update_dirty()
