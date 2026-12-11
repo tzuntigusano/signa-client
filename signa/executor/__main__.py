@@ -32,6 +32,7 @@ from telegram_ui import Telegram  # noqa: E402
 from signa.executor import keepalive  # noqa: E402
 from signa.executor.ibevents import IbEvents  # noqa: E402
 from signa.executor import rivals  # noqa: E402
+from signa.executor.accounts import SignaBroker  # noqa: E402
 from signa.executor.under import Under  # noqa: E402
 
 _log = Log("executor")
@@ -63,10 +64,19 @@ async def port_open(port: int, timeout: float = 1.0) -> bool:
     return True
 
 
+def chosen_account(name: str) -> str:
+    """La cuenta de IBKR elegida en Signa › IBKR para paper/live (solo cuenta si el usuario de IBKR ve varias).
+    Se lee del fichero cada vez: la app la cambia sin reiniciar el ejecutor."""
+    return str((bots.load().get("ib_accounts") or {}).get(name) or "")
+
+
 def account_status(cfg: dict, broker: Broker | None, gateway: bool) -> dict:
     """Estado de una cuenta para la app, con lo que ib_async ya tiene en memoria (no pide nada aquí)."""
     st = {"port": int(cfg["port"]), "client_id": int(cfg["client_id"]), "gateway": gateway,
           "used": broker is not None, "connected": bool(broker and broker.ib.isConnected())}
+    if broker is not None and len(getattr(broker, "accounts", [])) > 1:  # varias cuentas: el selector de la app
+        st["ib_accounts"] = list(broker.accounts)
+        st["choice_error"] = broker.choice_error
     if not st["connected"]:
         return st
     ib = broker.ib
@@ -142,7 +152,10 @@ class Executor:
             raise ValueError(f"unknown account {account!r}")
         if account not in self.brokers:
             c = self.cfg[account]
-            self.brokers[account] = Broker("127.0.0.1", int(c["port"]), int(c["client_id"]), live=account == "live")
+            self.brokers[account] = SignaBroker(
+                "127.0.0.1", int(c["port"]), int(c["client_id"]), live=account == "live",
+                wanted=lambda acc=account: chosen_account(acc),
+                on_choice=lambda text: self.alert(f"⚠️ IBKR ({account}): {text}"))
             self.unders[account] = Under(account, self.brokers[account], log)
             IbEvents(account, log, alert=lambda text, acc=account: self.alert(text, acc)).attach(
                 self.brokers[account].ib)  # al log (diagnóstico)
@@ -392,8 +405,15 @@ class Executor:
             elif name not in self.account_subs:  # el broker del copiador solo trae posiciones: una suscripción de
                 self.account_subs.add(name)      # lectura a los valores de la cuenta (net liq, disponible)
                 asyncio.ensure_future(b.ib.reqAccountUpdatesAsync(b.account))
+            want = chosen_account(name)
+            if b is not None and b.ib.isConnected() and len(getattr(b, "accounts", [])) > 1 and want and \
+                    want != b.account:  # eligió otra cuenta en la app: se reconecta con ella
+                log(f"IBKR {name}: switching from {b.account} to {want} (chosen in Signa)")
+                b.ib.disconnect()
             gw = await port_open(int(self.cfg[name]["port"]))
-            if b is not None and not b.ib.isConnected() and gw and name not in self.reconnecting:
+            # varias cuentas sin elegir (o con una que no está): no se reintenta hasta que elija otra
+            waiting = b is not None and getattr(b, "choice_error", "") and b.choice_for == want
+            if b is not None and not b.ib.isConnected() and gw and name not in self.reconnecting and not waiting:
                 asyncio.ensure_future(self.reconnect(name, b))  # p. ej. tras reiniciar el Gateway
             accounts[name] = account_status(self.cfg[name], self.brokers.get(name), gw)
         return {"at": datetime.now(timezone.utc).isoformat(), "version": __version__,

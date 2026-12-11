@@ -4,9 +4,10 @@ de la conexión del ejecutor y qué proveedores opera cada cuenta.
 
 Parar o reiniciar un Gateway corta a TODO lo conectado a él (también tu copiador): siempre se pide confirmar."""
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QDialog, QLineEdit, QMessageBox
+from PySide6.QtWidgets import QDialog, QInputDialog, QLineEdit, QMessageBox
 
 from ... import gateway
+from ...core import bots
 from .. import local
 from ..widgets import Card, button, columns, hbox, label, section, tag, vbox, widget
 from .base import Page
@@ -18,6 +19,18 @@ gateway_states = local.gateway_states
 
 def usd(v) -> str:
     return "—" if v is None else f"${v:,.0f}"
+
+
+def chosen_account(name: str) -> str:
+    """La cuenta de IBKR con la que opera Signa en paper/live cuando el usuario de IBKR ve varias (executor.json)."""
+    return str((bots.load().get("ib_accounts") or {}).get(name) or "")
+
+
+def choose_account(name: str, account: str):
+    """Guarda la elección: el ejecutor la lee al vuelo y se reconecta con esa cuenta (signa.executor.accounts)."""
+    cfg = bots.load()
+    cfg.setdefault("ib_accounts", {})[name] = account
+    bots.save(cfg)
 
 
 class LoginDialog(QDialog):
@@ -151,12 +164,37 @@ class IbkrScreen(Page):
             conn, desc = tag("Not connected", "bad"), "Signa needs it: reconnects on its next order"
         else:
             conn, desc = tag("Not in use", "neutral"), "Connects when a provider of yours trades here"
+        if a.get("ib_accounts"):  # su usuario de IBKR ve varias cuentas: Signa opera solo con la elegida
+            card.add_row(*self._account_row(name, title, a))
         card.add_row("Signa connection", desc, conn)
         if a["connected"]:
             card.add_row("Net liquidation", None, label(usd(a.get("net_liq")), "name"))
             card.add_row("Available funds", None, label(usd(a.get("available")), "name"))
             card.add_row("Open positions · orders", None,
                          label(f"{a.get('positions', 0)} · {a.get('orders', 0)}", "name"))
+
+    def _account_row(self, name: str, title: str, a: dict) -> tuple:
+        chosen = chosen_account(name)
+        btn = button("Change" if chosen else "Choose account", None if chosen else "primary")
+        btn.clicked.connect(lambda: self._choose(name, title, a["ib_accounts"], chosen))
+        if chosen and chosen in a["ib_accounts"] and not a.get("choice_error"):
+            return "IBKR account", f"Your IBKR user has {len(a['ib_accounts'])} accounts: Signa trades {chosen}", \
+                widget(hbox(tag(chosen, "good", dot=True), btn))
+        return "IBKR account", a.get("choice_error") or "Your IBKR user has several accounts: choose the one Signa " \
+                                                         "trades. Until then nothing is bought or sold here.", btn
+
+    def _choose(self, name: str, title: str, accounts: list[str], chosen: str):
+        acct, ok = QInputDialog.getItem(self, f"IBKR account · {title}", "Signa buys and sells only in:", accounts,
+                                        accounts.index(chosen) if chosen in accounts else 0, False)
+        if not ok or not acct or acct == chosen:
+            return
+        if name == "live" and not self._confirm(
+                "Live account", f"Trade the live calls in {acct}?",
+                "Every live order Signa places from now on goes to this account. Positions and orders in your other "
+                "accounts aren't touched.", "Use " + acct):
+            return
+        choose_account(name, acct)
+        self.paint()
 
     @staticmethod
     def _gw_desc(name: str, g: dict) -> str:
