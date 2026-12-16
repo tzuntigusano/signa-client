@@ -83,6 +83,7 @@ class TradeDrawer(QWidget):
         self.rule_sources = rule_sources or []
         self.waiting = self.busy = False
         self.sell_form = {}  # (CryptoLynx 02/12) lo elegido en «Sell»: sobrevive a los repintados
+        self.tp_form, self.tp_step = {}, None  # (15/12) y los contratos del take profit
         c = theme.current
         self.setStyleSheet("QWidget#DrawerShade { background: rgba(0, 0, 0, 0.35); }")
         self.panel.setStyleSheet(f"QFrame#Drawer {{ background: {c['bg']}; border-left: 1px solid {c['line2']}; }}"
@@ -362,6 +363,7 @@ class TradeDrawer(QWidget):
             price.setText(form.get("price", ""))
             kind.changed.emit("limit")
         step.changed.connect(lambda v: form.__setitem__("qty", v))
+        step.changed.connect(self._follow_sell_qty)
         kind.changed.connect(lambda k: form.__setitem__("kind", k))
         price.textChanged.connect(lambda t: form.__setitem__("price", t))
         hint = label("", "small", wrap=True)
@@ -407,11 +409,37 @@ class TradeDrawer(QWidget):
         return self._card(f"Sell · you hold {held}", widget(vbox(hbox(opts, step, spacing=10),
                                                                  hbox(kind, None, price), hint, go, spacing=10)))
 
+    def _follow_sell_qty(self, v: int):
+        """Los contratos elegidos en «Sell», también para el TP (si no le has puesto los suyos)."""
+        step = getattr(self, "tp_step", None)
+        if step is None or self.tp_form.get("qty"):
+            return
+        try:
+            step.blockSignals(True)
+            step.set(v)
+            step.blockSignals(False)
+        except RuntimeError:  # el panel se rehízo: el de ahora ya lo lee de sell_form
+            self.tp_step = None
+
     def _level_card(self, kind: str, q: dict) -> QFrame:
         entry = q.get("entry")
         items = [("BE", {"be": True})] if kind == "stop" else []
         items += [(f"{p:+d}%", {"pct": p}) for p in (STOP_PCTS if kind == "stop" else TP_PCTS)]
-        opts, btns = self._options(items, lambda v: self._send(kind, v))
+        # (15/12) el TP, para CUÁNTOS: antes siempre para todo (Caralludo eligió 2 de 4 en «Sell», puso el TP y
+        # vendía los 4). Por defecto todo; lo elegido sobrevive a los repintados
+        # Mientras no lo toques, sigue a lo elegido en «Sell» (que es donde se elegía «2» antes de poner el TP)
+        held = int(q.get("held") or (self.trade or {}).get("held") or 0)
+        step = None
+        if kind == "tp" and held > 1:
+            step = Stepper(1, held, min(self.tp_form.get("qty") or self.sell_form.get("qty") or held, held))
+            step.changed.connect(lambda v: self.tp_form.__setitem__("qty", v))
+            self.tp_step = step
+
+        def send(v: dict):
+            if step is not None and step.value < held:
+                v = {**v, "qty": step.value}  # sin «qty» = todo (y así lo entiende un servidor antiguo)
+            self._send(kind, v)
+        opts, btns = self._options(items, send)
         for b, (_t, v) in zip(btns, items):
             if not entry:
                 continue
@@ -440,7 +468,7 @@ class TradeDrawer(QWidget):
                 hint.setText("Type a price (0.85) or a % (20%)")
                 hint.show()
                 return
-            self._send(kind, v)
+            send(v)
         set_btn.clicked.connect(submit)
         custom.returnPressed.connect(submit)
         has = q.get("sl") if kind == "stop" else (q.get("tp2") if q.get("tp1_done") else q.get("tp1"))
@@ -450,8 +478,15 @@ class TradeDrawer(QWidget):
             remove.setToolTip("Remove the stop loss" if kind == "stop" else "Remove the take profit")
             remove.clicked.connect(lambda: self._send("stop_remove" if kind == "stop" else "tp_remove"))
         now = f" · now {has:.2f}" if has else " · none"
+        live = sum(int(o.get("qty") or 0) for o in q.get("orders") or [] if o.get("kind") == kind)
+        if has and 0 < live < held:
+            now += f" for {live} of {held}"
+        rows = [opts, hbox(custom, set_btn, spacing=8), hint]
+        if step is not None:
+            rows.insert(0, hbox(label("Contracts", "small"), step, label(f"of {held} · the rest keeps running",
+                                                                           "small"), None, spacing=8))
         return self._card(("Stop loss" if kind == "stop" else "Take profit") + now,
-                          widget(vbox(opts, hbox(custom, set_btn, spacing=8), hint, spacing=10)), remove)
+                          widget(vbox(*rows, spacing=10)), remove)
 
     def _under_card(self, q: dict) -> QFrame:
         """VENDER AL PRECIO DEL SUBYACENTE: todo a mercado cuando SPY (o el índice) cruce tu nivel. Take profit: en
