@@ -14,6 +14,7 @@ PRIORIDADES (de más a menos; ver tests/test_rules.py y tests/test_rules_engine.
   4. Los números de la regla. Cambiarlos vale YA también para lo abierto (en la siguiente vuelta del motor), pero un
      stop nunca baja y lo que ya pasó (la venta del TP, su aviso) no se repite.
 """
+import copy
 import datetime as dt
 from fractions import Fraction
 
@@ -73,9 +74,12 @@ PROVIDER_DEFAULTS: dict[str, dict] = {
 }
 # Wolves y los otros admins (Ivan 25/11 y 01/12): 3 contratos, 2 a +25 % y el último a break-even con el trailing si
 # dobla; SU salida cierra todo («His exit» marcada); sin su aviso ni 2º parcial (trade-copier/reviews/wolves/sim_3c.py)
+# (Ivan 17/12) «Partial take profit» DESMARCADA por defecto: así se venden los 2/3 a +25 % o en SU PRIMER TRIM yendo en
+# verde, lo que llegue antes (runners.WolvesRunner). Marcada, solo la regla del usuario (su % y su parte): su trim no
+# cuenta
 for _w in ("banks", "christian", "norisk", "paul", "ep"):
-    PROVIDER_DEFAULTS[_w] = {"tp1": {"pct": 25.0, "frac": "2/3"}, "tp2": {"on": False}, "warn": {"on": False},
-                             "time": {"on": False}, "eod": {"on": False}, "exit": {"on": True}}
+    PROVIDER_DEFAULTS[_w] = {"tp1": {"on": False, "pct": 25.0, "frac": "2/3"}, "tp2": {"on": False},
+                             "warn": {"on": False}, "time": {"on": False}, "eod": {"on": False}, "exit": {"on": True}}
 # reglas que su motor no puede aplicar: ni se enseñan ni se guardan (valen las de arriba). «Doubtful wording» y «His
 # warning» salen de frases de Hacedor; la salida de Pipo va por su «manage»
 HIDDEN: dict[str, set] = {"piposavage": {"doubt", "warn", "exit"},
@@ -170,9 +174,18 @@ def normalize(raw: dict | None, provider: str | None = None) -> dict:
                 v = _value(rid, k, v)
             if v != base[rid][k]:
                 diff[k] = v
+        if _tp_implied(rid, vals, base):
+            diff["on"] = True
         if diff:
             out[rid] = diff
     return out
+
+
+def _tp_implied(rid: str, vals: dict, base: dict) -> bool:
+    """(17/12, Wolves) su «Partial take profit» viene DESMARCADA; quien cambió su % o su parte sin decir nada de la
+    casilla (las apps de antes la enseñaban marcada y no mandan «on») quiere SU TP: cuenta como marcada."""
+    return (rid == "tp1" and not base["tp1"]["on"] and "on" not in vals
+            and any(k in vals and vals[k] != base["tp1"][k] for k in SCHEMA["tp1"]["fields"]))
 
 
 def effective(saved: dict | None, chase_pct: float | None = None, chase_default: float | None = None,
@@ -187,9 +200,12 @@ def effective(saved: dict | None, chase_pct: float | None = None, chase_default:
     saved = saved or {}
     if chase_pct is not None and not {"lo", "hi"} & set(saved.get("chase", {})):
         out["chase"]["lo"] = out["chase"]["hi"] = float(chase_pct)
+    base = copy.deepcopy(out)
     for rid, vals in saved.items():
         if rid in out and rid not in hidden:
             out[rid].update({k: v for k, v in vals.items() if k == "on" or k in SCHEMA[rid]["fields"]})
+            if _tp_implied(rid, vals, base):
+                out[rid]["on"] = True
     return out
 
 

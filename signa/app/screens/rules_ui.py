@@ -142,6 +142,9 @@ class RulesEditor:
 
     def _rule(self, rid: str) -> QWidget:
         title, sentence, units = TEXT[rid]
+        if rid == "tp1" and not rules.defaults(self.pid)["tp1"]["on"]:  # (17/12) Wolves: desmarcada = la de Signa
+            sentence += (" Unticked: Signa's 2/3 at +25% or on his first trim if you're green, whichever comes first. "
+                         "Ticked: only your numbers, his trim is ignored.")
         check = QCheckBox(title)
         check.setProperty("role", "name")
         check.setChecked(bool(self.data[rid]["on"]))

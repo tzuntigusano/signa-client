@@ -195,7 +195,11 @@ class TradeDrawer(QWidget):
             note.setTextInteractionFlags(Qt.TextSelectableByMouse)
             lay.addWidget(note)
         if is_open:
-            lay.addWidget(self._adopt_card() if t["provider_id"] == "mine" else self._rules_card())
+            # tu call con reglas de un proveedor sigue como «My calls», pero su motor (order_ref) es el del
+            # proveedor: ahí ya no se cambia de reglas, se le vuelven a aplicar las suyas
+            own = t["provider_id"] == "mine" and str(t.get("order_ref") or "").split(":")[1:2] in (["mine"],
+                                                                                                ["mine-live"])
+            lay.addWidget(self._adopt_card() if own else self._rules_card())
             lay.addWidget(self._sell_card(q.get("held") or t.get("held") or 0))
             lay.addWidget(self._level_card("stop", q))
             lay.addWidget(self._level_card("tp", q))

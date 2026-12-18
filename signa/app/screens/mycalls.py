@@ -16,6 +16,8 @@ from ..widgets import Card, Segmented, button, hbox, label, vbox, widget
 from .base import Page
 from .drawer import Stepper
 
+SENDING_MAX = 90  # s: el servidor contesta «aún no» a los 60 (own_calls.BUY_ANSWER)
+
 DAYS_AHEAD = 10   # días hábiles uno a uno (0DTE, 1DTE…)
 WEEKS_AHEAD = 26  # y después, los viernes hasta medio año
 QUOTE_EVERY = 2000  # ms: el precio del contrato mientras estás en la pantalla
@@ -171,6 +173,10 @@ class MyCallsScreen(Page):
         self.debounce.timeout.connect(self._ask_quote)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._ask_quote)
+        self.stuck = QTimer(self)  # «Sending…» sin respuesta del servidor: se suelta (18/12, CryptoLynx con la MU)
+        self.stuck.setSingleShot(True)
+        self.stuck.setInterval(SENDING_MAX * 1000)
+        self.stuck.timeout.connect(self._no_answer)
         for w in (self.symbol, self.strike):
             w.textChanged.connect(self._changed)
         self.sl.textChanged.connect(lambda _t: self._paint())
@@ -310,12 +316,19 @@ class MyCallsScreen(Page):
         self.buy_requested.emit(o)
 
     def sending(self):
+        self.stuck.start()
         self.busy = True
         self._say(self.saved_note if self.from_saved else self.note,
                   "Sending… (it waits for the fill, a few seconds)", "")
         self._paint()
 
+    def _no_answer(self):
+        if self.busy:
+            self.set_result(False, "No answer from the Signa server: check Trades before trying again (it may have "
+                                   "been bought).")
+
     def set_result(self, ok: bool, text: str):
+        self.stuck.stop()
         self.busy = False
         self._say(self.saved_note if self.from_saved else self.note, text if ok else f"✕  {text}",
                   "good" if ok else "bad")
