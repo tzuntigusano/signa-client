@@ -14,6 +14,7 @@ from ...core.logs import HOME
 from ...core.market import NY
 from ..widgets import Card, Segmented, button, hbox, label, vbox, widget
 from .base import Page
+from .chain_table import ChainTable
 from .drawer import Stepper
 
 SENDING_MAX = 90  # s: el servidor contesta «aún no» a los 60 (own_calls.BUY_ANSWER)
@@ -21,6 +22,7 @@ SENDING_MAX = 90  # s: el servidor contesta «aún no» a los 60 (own_calls.BUY_
 DAYS_AHEAD = 10   # días hábiles uno a uno (0DTE, 1DTE…)
 WEEKS_AHEAD = 26  # y después, los viernes hasta medio año
 QUOTE_EVERY = 2000  # ms: el precio del contrato mientras estás en la pantalla
+CHAIN_EVERY = 3000  # ms: la tabla de strikes (18/12)
 MAX_CONTRACTS = 50
 SAVED = HOME / "my_calls.json"  # tus calls guardadas (solo en este PC)
 KEYS = ("account", "right", "symbol", "strike", "expiry", "contracts", "sl_pct")  # lo que se guarda de cada una
@@ -85,6 +87,7 @@ def parse_sl(text: str) -> float | None | str:
 class MyCallsScreen(Page):
     quote_requested = Signal(dict)  # el contrato: la app pide su bid/ask al servidor
     buy_requested = Signal(dict)    # comprar (la ventana lo confirma antes)
+    chain_requested = Signal(dict)  # (18/12) la tabla de strikes: {account, symbol, expiry}
 
     def __init__(self):
         super().__init__("My calls", "Build your own call and buy it at market")
@@ -96,6 +99,11 @@ class MyCallsScreen(Page):
         self.saved_btns: list = []  # los botones de comprar de la lista (se apagan mientras se manda una compra)
         self.from_saved = False  # la compra en curso salió de la lista: su resultado se enseña ahí
         self.share_as: str | None = None  # (23/11) quien comparte (CryptoLynx): su botón «Buy sharing»
+        self.chain_waiting = False
+        self.chain_asked: tuple | None = None
+        self.picked_for: tuple | None = None  # (ticker, vencimiento) de lo que rellenó la tabla
+        self.picked_limit = ""                # el precio que puso la tabla (si lo cambias tú, ya es tuyo)
+        self.filling = False
 
         card = Card()
         self.account = Segmented([("paper", "Paper"), ("live", "Live")], "paper")
@@ -114,12 +122,17 @@ class MyCallsScreen(Page):
         self.sl = QLineEdit()
         self.sl.setPlaceholderText("e.g. 50 (empty = none)")
         self.sl.setFixedWidth(180)
+        self.limit = QLineEdit()
+        self.limit.setPlaceholderText("Empty = at market")
+        self.limit.setFixedWidth(180)
         card.add_row("Account", "Live sends a real order with real money (you confirm it first).", self.account)
         card.add_row("Type", None, self.right)
         card.add_row("Ticker", None, self.symbol)
         card.add_row("Strike", None, self.strike)
         card.add_row("Expiry", None, self.expiry)
         card.add_row("Contracts", None, self.contracts)
+        card.add_row("Price", "Empty = at market. With a price: a buy order at that price (limit, valid today). "
+                     "Clicking a bid or ask in the strike table puts it here.", self.limit)
         card.add_row("Stop loss %", "Below your entry, placed in IBKR as soon as it fills. Empty = no stop loss: "
                      "you manage it from Trades.", self.sl)
         self.add(card)
@@ -154,6 +167,20 @@ class MyCallsScreen(Page):
         self.prices.add(self.note)
         self.add(self.prices)
 
+        # (Ivan 18/12) la tabla de strikes, como en IBKR: un clic rellena el formulario de arriba, nunca compra
+        self.add(label("Strike table", "sec"))
+        self.chain_card = Card(16)
+        self.chain_head = label("Type a ticker above to see its strikes.", "small", wrap=True)
+        self.chain_card.add(self.chain_head)
+        self.chain_card.add(hbox(label("CALLS", "small"), None, label("PUTS", "small")))
+        self.chain = ChainTable()
+        self.chain.picked.connect(self._picked)
+        self.chain_card.add(self.chain)
+        self.chain_card.add(label("Click a bid or an ask: that contract and that price go to the form above (a buy "
+                                  "order). Click the strike or the last price: at market. Nothing is bought until "
+                                  "you press Buy and confirm.", "small", wrap=True))
+        self.add(self.chain_card)
+
         self.add(label("Saved trades", "sec"))
         self.saved_card = Card(16)
         self.saved_list = QVBoxLayout()
@@ -173,6 +200,12 @@ class MyCallsScreen(Page):
         self.debounce.timeout.connect(self._ask_quote)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._ask_quote)
+        self.chain_timer = QTimer(self)
+        self.chain_timer.timeout.connect(self._ask_chain)
+        self.chain_debounce = QTimer(self)
+        self.chain_debounce.setSingleShot(True)
+        self.chain_debounce.setInterval(700)
+        self.chain_debounce.timeout.connect(self._ask_chain)
         self.stuck = QTimer(self)  # «Sending…» sin respuesta del servidor: se suelta (18/12, CryptoLynx con la MU)
         self.stuck.setSingleShot(True)
         self.stuck.setInterval(SENDING_MAX * 1000)
@@ -180,9 +213,13 @@ class MyCallsScreen(Page):
         for w in (self.symbol, self.strike):
             w.textChanged.connect(self._changed)
         self.sl.textChanged.connect(lambda _t: self._paint())
+        self.limit.textChanged.connect(lambda _t: self._paint())
         self.expiry.currentIndexChanged.connect(self._changed)
         self.account.changed.connect(self._changed)
         self.right.changed.connect(self._changed)
+        self.symbol.textChanged.connect(self._chain_changed)
+        self.expiry.currentIndexChanged.connect(self._chain_changed)
+        self.account.changed.connect(self._chain_changed)
         self.contracts.changed.connect(lambda _v: self._paint())
         self._render_saved()
         self._paint()
@@ -212,9 +249,21 @@ class MyCallsScreen(Page):
         if not sym or k is None:
             return None
         sl = parse_sl(self.sl.text())
-        return {"account": self.account.value, "right": self.right.value, "symbol": sym, "strike": k,
-                "expiry": self.expiry.currentData(), "contracts": self.contracts.value,
-                "sl_pct": None if sl == "bad" else sl}
+        o = {"account": self.account.value, "right": self.right.value, "symbol": sym, "strike": k,
+             "expiry": self.expiry.currentData(), "contracts": self.contracts.value,
+             "sl_pct": None if sl == "bad" else sl}
+        limit = self.limit_value()
+        if isinstance(limit, float):
+            o["limit"] = limit
+        return o
+
+    def limit_value(self) -> float | None | str:
+        """El precio del formulario: None = a mercado, 'bad' si no es un precio."""
+        text = self.limit.text().strip()
+        if not text:
+            return None
+        v = parse_strike(text)
+        return round(v, 2) if v is not None and v < 100000 else "bad"
 
     @staticmethod
     def key(o: dict | None) -> tuple | None:
@@ -228,13 +277,20 @@ class MyCallsScreen(Page):
         super().showEvent(e)
         self._fill_expiries()
         self.timer.start(QUOTE_EVERY)
+        self.chain_timer.start(CHAIN_EVERY)
         self._ask_quote()
+        self._ask_chain()
 
     def hideEvent(self, e):
         self.timer.stop()
+        self.chain_timer.stop()
         super().hideEvent(e)
 
     def _changed(self, *_a):
+        if not self.filling and self.picked_limit and self.limit.text() == self.picked_limit and \
+                self.sender() in (self.strike, self.right):  # la tabla puso el precio de OTRO contrato: fuera
+            self.limit.clear()
+            self.picked_limit = ""
         if self.key(self.order()) != self.quoted_for:
             self.quote, self.quoted_for = None, None
             self.note.setText("")
@@ -277,13 +333,15 @@ class MyCallsScreen(Page):
         self.cost_lb.setText(f"${ask * 100 * n:,.0f}" if ask else "—")
         self.live_lb.setText("● live" if self.quote and ask is not None else "")
         sl = parse_sl(self.sl.text())
+        bad_limit = self.limit_value() == "bad"
         if self.busy:
             self.go.setText("Sending…")
         elif o is None:
             self.go.setText("Type the ticker and the strike")
         else:
-            self.go.setText(f"Buy {n} {self.name(o)} at market" + (" · LIVE" if o["account"] == "live" else ""))
-        self.go.setEnabled(o is not None and not self.busy and sl != "bad")
+            how = f"at {o['limit']:.2f}" if o.get("limit") else "at market"
+            self.go.setText(f"Buy {n} {self.name(o)} {how}" + (" · LIVE" if o["account"] == "live" else ""))
+        self.go.setEnabled(o is not None and not self.busy and sl != "bad" and not bad_limit)
         self.share.setText("Sending…" if self.busy else "Buy NOT sharing" + (" · LIVE" if o and o["account"] == "live"
                                                                               else ""))
         self.share.setEnabled(o is not None and not self.busy and sl != "bad")
@@ -292,6 +350,77 @@ class MyCallsScreen(Page):
             b.setEnabled(not self.busy and b.property("live") is True)
         if sl == "bad":
             self.note.setText("✕  Stop loss: a % between 1 and 95 (e.g. 50), or leave it empty.")
+        elif bad_limit:
+            self.note.setText("✕  Price: type a price (e.g. 1.25), or leave it empty to buy at market.")
+        if o is not None and self.chain.chain.get("symbol") == o["symbol"] and \
+                self.chain.chain.get("expiry") == o["expiry"]:
+            self.chain.set_mark((o["strike"], o["right"]))
+        else:
+            self.chain.set_mark(None)
+
+    # --- tabla de strikes (18/12) -------------------------------------------------------------------
+    def chain_key(self) -> tuple | None:
+        sym = self.symbol.text().strip().upper().lstrip("$")
+        return (self.account.value, sym, self.expiry.currentData()) if sym else None
+
+    def _chain_changed(self, *_a):
+        """Otro ticker, vencimiento o cuenta: la tabla se vacía y se pide la nueva; lo que rellenó la tabla de
+        otro ticker o vencimiento se borra (para no comprar otra cosa por error)."""
+        if self.filling:
+            return
+        k = self.chain_key()
+        if self.picked_for and (k is None or k[1:] != self.picked_for):
+            self.picked_for = None
+            self.strike.clear()
+            if self.picked_limit and self.limit.text() == self.picked_limit:
+                self.limit.clear()
+            self.picked_limit = ""
+        if k != self.chain_asked:
+            self.chain.set_chain(None)
+            self.chain_head.setText("Loading the strikes…" if k else "Type a ticker above to see its strikes.")
+        self.chain_debounce.start()
+
+    def _ask_chain(self):
+        k = self.chain_key()
+        if k is None or self.chain_waiting or not self.isVisible():
+            return
+        self.chain_waiting = True
+        self.chain_asked = k
+        self.chain_requested.emit({"account": k[0], "symbol": k[1], "expiry": k[2]})
+
+    def set_chain(self, chain: dict | None, error: str = ""):
+        self.chain_waiting = False
+        if self.chain_asked != self.chain_key():  # cambiaste de ticker mientras llegaba: se pide la nueva
+            self.chain_debounce.start()
+            return
+        if chain is None:
+            self.chain.set_chain(None)
+            self.chain_head.setText(f"✕  {error}" if error else "No strikes.")
+            return
+        o = self.order()
+        self.chain.set_chain(chain, (o["strike"], o["right"]) if o else None)
+        spot = chain.get("spot")
+        when = datetime.now().strftime("%H:%M:%S")
+        self.chain_head.setText(f"{chain.get('symbol')} {spot:,.2f} · {len(chain.get('rows') or [])} strikes · "
+                                f"updated {when}" if spot is not None else
+                                f"{chain.get('symbol')} · no price for the underlying · updated {when}")
+
+    def _picked(self, p: dict):
+        """Un clic en la tabla: el contrato (y el precio, si fue en el bid o el ask) al formulario. No compra."""
+        k = self.chain_key()
+        if k is None:
+            return
+        self.filling = True
+        try:
+            if p.get("right"):
+                self.right.set(p["right"])
+            self.strike.setText(f"{p['strike']:g}")
+            self.picked_limit = f"{p['limit']:.2f}" if p.get("limit") else ""
+            self.limit.setText(self.picked_limit)
+            self.picked_for = k[1:]
+        finally:
+            self.filling = False
+        self._changed()
 
     # --- comprar ----------------------------------------------------------------------------------
     def set_share(self, provider: str | None):
@@ -338,6 +467,7 @@ class MyCallsScreen(Page):
     def connection_lost(self):
         """Se cortó la conexión con el servidor: lo que esperaba respuesta se suelta (al volver, precios otra vez)."""
         self.waiting = False
+        self.chain_waiting = False
         if self.busy:
             self.set_result(False, "Lost the connection to the Signa server while buying: check Trades before "
                                    "trying again (it may have been bought).")

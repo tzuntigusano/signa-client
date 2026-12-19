@@ -2,7 +2,7 @@
 diagnóstico. TODO real: nada que solo «parezca» un ajuste."""
 from datetime import datetime
 
-from PySide6.QtCore import QSettings, QUrl, Signal
+from PySide6.QtCore import QSettings, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QCheckBox, QDialog, QLineEdit, QMessageBox, QTextBrowser
 
@@ -132,14 +132,29 @@ class SettingsScreen(Page):
         phone = Card()
         link = button("Link my phone")
         link.clicked.connect(self.pair_requested)
-        phone.add_row("Signa for Android", "See your trades, calls and stats on your phone and trade from it. Your "
-                      "IBKR and Telegram bots keep running on this computer.", link)
+        phone.add_row("Signa for your phone", "Android app, or the web app on iPhone. See your trades, calls and "
+                      "stats on your phone and trade from it. Your IBKR and Telegram bots keep running on this "
+                      "computer.", link)
+        # (19/12, CryptoLynx) el código también aquí: la ventana con el código se le quedaba detrás y «no salía nada»
+        self.pair_lb = label("", "h2")
+        self.pair_lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.pair_note = label("", "small", wrap=True)
+        phone.add(self.pair_lb)
+        phone.add(self.pair_note)
         right = widget(vbox(section("Data and privacy", self.privacy), section("Phone", phone),
                             section("Diagnostics", diag), spacing=18))
         right.setFixedWidth(430)
         self.add(columns(widget(left), right))
         self.finish()
         self.set_account()
+
+    def show_pair(self, code: str | None, minutes: int = 10, error: str = ""):
+        """«Link my phone»: el código (o por qué no lo hay), escrito debajo del botón."""
+        self.pair_lb.setText(f"{code[:4]} {code[4:]}" if code else "")
+        self.pair_note.setText(
+            f"Your code: type it in Signa on your phone (Android app, or the web app on iPhone). It works once, for "
+            f"{minutes} minutes. Don't share it: it gives access to your account." if code else
+            (f"✕  {error}" if error else ""))
 
     # --- límites de riesgo (los aplica el servidor antes de CADA compra) ---------------------------------
     RISK_FIELDS = (("max_daily_loss", "Max loss per day ($)", "Stop buying for the day after losing this much"),

@@ -238,6 +238,7 @@ class Segmented(QFrame):
         lay.setSpacing(2)
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
+        self.keys = [k for k, _t in options]
         for key, text in options:
             b = QPushButton(text)
             b.setProperty("seg", "true")
@@ -248,6 +249,12 @@ class Segmented(QFrame):
             self.group.addButton(b)
             lay.addWidget(b)
         self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+
+    def set(self, key: str):
+        """Elegir una opción desde el código (como si se pulsara): marca su botón y avisa con `changed`."""
+        if key in self.keys and key != self.value:
+            self.group.buttons()[self.keys.index(key)].setChecked(True)
+            self.changed.emit(key)
 
 
 def kpi(title: str, value: str, sub: str, tone: str | None = None) -> Card:

@@ -274,6 +274,9 @@ class MainWindow(QMainWindow):
             lambda o: self.client.request("own_quote", **o) if self.client else
             self.screens["mycalls"].set_quote(None, "Not connected to the Signa server."))
         self.screens["mycalls"].buy_requested.connect(self._own_buy)
+        self.screens["mycalls"].chain_requested.connect(
+            lambda o: self.client.request("own_chain", **o) if self.client else
+            self.screens["mycalls"].set_chain(None, "Not connected to the Signa server."))
         self.screens["telegram"].bot_changed.connect(self._bot_changed)
         for w in self.screens.values():
             self.stack.addWidget(w)
@@ -421,6 +424,9 @@ class MainWindow(QMainWindow):
         elif d.get("type") == "own_quote":
             if self.screens:
                 self.screens["mycalls"].set_quote(d.get("quote") if d.get("ok") else None, d.get("error") or "")
+        elif d.get("type") == "own_chain":
+            if self.screens:
+                self.screens["mycalls"].set_chain(d.get("chain") if d.get("ok") else None, d.get("error") or "")
         elif d.get("type") == "own_buy":
             if self.screens:
                 self.screens["mycalls"].set_result(bool(d.get("ok")), d.get("note") or d.get("error") or "")
@@ -473,6 +479,9 @@ class MainWindow(QMainWindow):
 
     def _show_pair(self, d: dict):
         """Settings › Phone: el código que se escribe en el móvil (una vez, durante unos minutos)."""
+        if self.screens:  # (19/12) también escrito en Settings › Phone, por si la ventana se queda detrás
+            self.screens["settings"].show_pair(d.get("code") if d.get("ok") else None, d.get("minutes", 10),
+                                               d.get("error") or "Couldn't make a code.")
         if not d.get("ok"):
             QMessageBox.warning(self, "Link my phone", d.get("error") or "Couldn't make a code.")
             return
@@ -480,8 +489,11 @@ class MainWindow(QMainWindow):
         box = QMessageBox(self)
         box.setWindowTitle("Link my phone")
         box.setText(f"Your code:  {code}")
-        box.setInformativeText(f"Open Signa on your Android phone and type this code. It works once, for "
-                               f"{d.get('minutes', 10)} minutes. Don't share it: it gives access to your account.")
+        box.setInformativeText(f"Open Signa on your phone (Android app, or the web app on iPhone) and type this "
+                               f"code. It works once, for {d.get('minutes', 10)} minutes. Don't share it: it gives "
+                               "access to your account.")
+        self.raise_()
+        self.activateWindow()
         box.setTextInteractionFlags(Qt.TextSelectableByMouse)
         box.addButton(QMessageBox.Close)
         box.exec()

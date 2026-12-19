@@ -34,6 +34,7 @@ from signa.executor.ibevents import IbEvents  # noqa: E402
 from signa.executor import rivals  # noqa: E402
 from signa.executor.accounts import SignaBroker  # noqa: E402
 from signa.executor.under import Under  # noqa: E402
+from signa.executor.chain import Chains  # noqa: E402
 
 _log = Log("executor")
 LOCK_PORT = 47691
@@ -139,6 +140,7 @@ class Executor:
         self.cfg, self.key = cfg, key
         self.brokers: dict[str, Broker] = {}
         self.unders: dict[str, Under] = {}  # cuenta -> sus órdenes «vender al precio del subyacente» (under.py)
+        self.chains: dict[str, Chains] = {}  # cuenta -> la tabla de strikes de My calls (chain.py)
         self.bots: dict[str, Telegram] = {}
         self.bot_tasks: dict[str, asyncio.Future] = {}
         self.test_cards: dict[int, dict] = {}  # message_id -> estado de la tarjeta de prueba (core.test_card)
@@ -188,6 +190,10 @@ class Executor:
             [t] = await b.ib.reqTickersAsync(con)
             px = t.marketPrice()
             return None if px != px else float(px)  # NaN -> None
+        if method == "chain":  # (18/12) My calls › tabla de strikes. Solo lectura
+            acc = a.get("account", "paper")
+            ch = self.chains.setdefault(acc, Chains(b, log))
+            return await ch.get(str(a.get("symbol", "")), str(a.get("expiry", "")), int(a.get("n", 10)))
         if method == "expiry_by_price":
             r = await b.expiry_by_price(wire.call_from(a["call"], Call, Leg), a["price"], a.get("tries", 4))
             return list(r) if r else None
